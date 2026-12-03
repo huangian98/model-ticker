@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { decodeCatalog, defaultMix, gateways, maximumGap } from './ui/pricing.mjs';
+import { decodeCatalog, decodePricedVideos, defaultMix, gateways, hasEndpointDiscount, maximumGap } from './ui/pricing.mjs';
 
 const historyRetention = 31 * 86_400_000;
 const appleEpoch = Date.UTC(2001, 0, 1);
@@ -57,7 +57,10 @@ export function importNative(data) {
 
     for (const [gateway, snapshot] of importGateways(data.snapshots)) {
         const models = Object.fromEntries(Object.entries(snapshot.models).map(([id, model]) => [
-            id, { id, name: model.name, rates: model.rates ?? null, outputTypes: model.outputTypes ?? ['text'] }
+            id, {
+                id, name: model.name, rates: model.rates ?? null, outputTypes: model.outputTypes ?? ['text'],
+                pricedTypes: model.pricedTypes, discountedTypes: model.discountedTypes
+            }
         ]));
         store.snapshots[gateway] = { fetchedAt: date(snapshot.fetchedAt), models };
     }
@@ -81,12 +84,25 @@ export function importNative(data) {
 }
 
 export async function fetchSnapshot(gateway) {
-    const response = await fetch(gateways[gateway].endpoint, {
+    const videoPrices = gateway === 'openRouter'
+        ? fetchJSON('https://openrouter.ai/api/v1/videos/models').then(decodePricedVideos).catch(() => new Set())
+        : undefined;
+    const [payload, videos] = await Promise.all([fetchJSON(gateways[gateway].endpoint), videoPrices]);
+    return { fetchedAt: Date.now(), models: decodeCatalog(payload, videos) };
+}
+
+export async function fetchOpenRouterDiscount(id) {
+    const model = id.split('/').map(encodeURIComponent).join('/');
+    return hasEndpointDiscount(await fetchJSON('https://openrouter.ai/api/v1/models/' + model + '/endpoints'));
+}
+
+async function fetchJSON(url) {
+    const response = await fetch(url, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000)
     });
     if (!response.ok) throw new Error('HTTP ' + response.status);
-    return { fetchedAt: Date.now(), models: decodeCatalog(await response.json()) };
+    return response.json();
 }
 
 export function recordSnapshot(store, gateway, snapshot) {

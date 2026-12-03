@@ -80,7 +80,9 @@ section + section { margin-top: 16px; }
 }
 .model-link { display: flex; align-items: center; justify-content: space-between; text-align: left; flex: 1; min-width: 0; gap: 5px; }
 .model-link span:first-child { min-width: 0; }
+.model-title { display: flex; align-items: center; gap: 5px; }
 .model-name { font-weight: 600; display: block; }
+.discount-badge { color: var(--mint); white-space: nowrap; font-size: 10px; }
 .model-name, .model-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-caption { display: block; color: var(--muted); font-size: 11px; }
 .model-price { white-space: nowrap; color: var(--mint); font-variant-numeric: tabular-nums; }

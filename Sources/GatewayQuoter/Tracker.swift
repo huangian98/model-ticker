@@ -57,6 +57,7 @@ final class Tracker {
     private(set) var storageIssue: String?
 
     private let storage: URL
+    @ObservationIgnored private var openRouterDiscounts: [String: (date: Date, task: Task<Bool, Never>)] = [:]
     private var storageWritable = true
 
     init(storage: URL) {
@@ -127,6 +128,16 @@ final class Tracker {
     func setModelType(_ type: ModelType) {
         saved.selectedType = type
         persist()
+    }
+
+    func openRouterDiscount(_ modelID: String) async -> Bool {
+        if let cached = openRouterDiscounts[modelID],
+           Date.now.timeIntervalSince(cached.date) < Catalog.refreshInterval {
+            return await cached.task.value
+        }
+        let task = Task { (try? await Catalog.openRouterDiscount(modelID)) ?? false }
+        openRouterDiscounts[modelID] = (.now, task)
+        return await task.value
     }
 
     private func persist() {

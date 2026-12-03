@@ -41,13 +41,15 @@ struct TrackerView: View {
     @State private var filter = GatewayFilter.all
     @State private var range = HistoryRange.week
     @State private var query = ""
-    @State private var showTopTen = false
+    @State private var expandedTypes: Set<ModelType> = []
     @State private var selection: String?
     @State private var editingMix = false
     @State private var input = ""
     @State private var output = ""
 
     private var modelType: ModelType { tracker.saved.selectedType ?? .text }
+    private var showTopTen: Bool { expandedTypes.contains(modelType) }
+    private var modelLimit: Int { showTopTen ? 10 : 5 }
     private var mixLabel: String {
         let mix = tracker.saved.mix
         if modelType == .embeddings { return "\(mix.input.formatted()) input tokens" }
@@ -197,31 +199,39 @@ struct TrackerView: View {
             mix: tracker.saved.mix, hideFree: tracker.saved.hideFree, now: now, type: modelType, limit: 10
         )
         return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Cheapest").font(.headline)
-                if priced.count > 5 {
-                    Button {
-                        showTopTen.toggle()
-                    } label: {
-                        Label(showTopTen ? "Show top 5" : "Show top 10",
-                              systemImage: showTopTen ? "chevron.up" : "chevron.down")
-                            .font(.caption)
-                    }
-                    .controlSize(.small)
-                }
-                Spacer()
-                Text(modelType == .embeddings ? "Est. cost / input" : "Est. cost / request")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            modelListHeading("Cheapest", count: priced.count,
+                             detail: modelType == .embeddings ? "Est. cost / input" : "Est. cost / request")
             if priced.isEmpty {
                 Text(tracker.refreshing ? "Fetching catalog prices…" : "No current prices for this filter.")
                     .font(.callout).foregroundStyle(.secondary).padding(.vertical, 8)
             }
-            ForEach(priced.prefix(showTopTen ? 10 : 5)) { item in
+            ForEach(priced.prefix(modelLimit)) { item in
                 row(id: item.id, name: item.quote.name,
                     subtitle: "\(item.gateway.rawValue) · \(ratesLabel(item.rates, type: modelType))",
                     price: dollars(item.rates.quote(modelType.tokenMix(tracker.saved.mix)), places: 10))
             }
+        }
+    }
+
+    private func modelListHeading(_ title: String, count: Int, detail: String) -> some View {
+        HStack {
+            Text(title).font(.headline)
+            if count > 5 {
+                Button {
+                    if showTopTen {
+                        expandedTypes.remove(modelType)
+                    } else {
+                        expandedTypes.insert(modelType)
+                    }
+                } label: {
+                    Label(showTopTen ? "Show top 5" : "Show top 10",
+                          systemImage: showTopTen ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                }
+                .controlSize(.small)
+            }
+            Spacer()
+            Text(detail).font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -233,20 +243,20 @@ struct TrackerView: View {
                     .font(.callout).foregroundStyle(.secondary).padding(.vertical, 4)
             }
             let matchingFavourites = tracker.saved.favourites.keys.filter { id in
-                let listings = quotes(for: id)
-                return modelType == .all || listings.contains { $0.matches(modelType) }
-                    || (modelType == .text && listings.isEmpty)
+                quotes(for: id).contains { $0.hasListedPrice(for: modelType) }
             }
             if !tracker.saved.favourites.isEmpty && matchingFavourites.isEmpty {
-                Text("No favourites of this model type.").font(.callout).foregroundStyle(.secondary)
+                Text("No favourites with published pricing for this type.").font(.callout).foregroundStyle(.secondary)
             }
-            ForEach(matchingFavourites.sorted {
-                let lhs = tracker.saved.favourites[$0] ?? $0
-                let rhs = tracker.saved.favourites[$1] ?? $1
-                if lhs == rhs { return $0 < $1 }
-                return lhs.localizedStandardCompare(rhs) == .orderedAscending
-            }, id: \.self) { id in
-                row(id: id, name: modelName(id), subtitle: priceComparison(id, now: now))
+            LazyVStack(spacing: 6) {
+                ForEach(matchingFavourites.sorted {
+                    let lhs = tracker.saved.favourites[$0] ?? $0
+                    let rhs = tracker.saved.favourites[$1] ?? $1
+                    if lhs == rhs { return $0 < $1 }
+                    return lhs.localizedStandardCompare(rhs) == .orderedAscending
+                }, id: \.self) { id in
+                    row(id: id, name: modelName(id), subtitle: priceComparison(id, now: now))
+                }
             }
         }
     }
@@ -255,21 +265,26 @@ struct TrackerView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let models = filter.gateways.flatMap { gateway in
             tracker.saved.snapshots[gateway]?.models.values.filter {
-                $0.matches(modelType) && (!tracker.saved.hideFree || !$0.isFree(for: modelType))
+                $0.hasListedPrice(for: modelType) && (!tracker.saved.hideFree || !$0.isFree(for: modelType))
             } ?? []
         }
         let unique = Dictionary(models.map { ($0.modelID, $0) }, uniquingKeysWith: { first, _ in first })
         let matches = unique.values.filter {
             term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) || $0.modelID.localizedCaseInsensitiveContains(term)
         }.sorted { $0.modelID < $1.modelID }
+        let displayed = term.isEmpty ? matches.prefix(modelLimit) : matches[...]
         return VStack(alignment: .leading, spacing: 6) {
-            Text(term.isEmpty ? (modelType == .all ? "All models" : "\(modelType.label) models") : "Search results")
-                .font(.headline)
+            if term.isEmpty {
+                modelListHeading(modelType == .all ? "All models" : "\(modelType.label) models",
+                                 count: matches.count, detail: "By model ID")
+            } else {
+                Text("Search results").font(.headline)
+            }
             if matches.isEmpty {
-                Text("No matching models.").font(.callout).foregroundStyle(.secondary)
+                Text("No matching models with published pricing.").font(.callout).foregroundStyle(.secondary)
             }
             LazyVStack(spacing: 6) {
-                ForEach(matches, id: \.modelID) { model in
+                ForEach(displayed, id: \.modelID) { model in
                     row(id: model.modelID, name: model.name, subtitle: priceComparison(model.modelID, now: now))
                 }
             }
@@ -284,7 +299,10 @@ struct TrackerView: View {
             } label: {
                 HStack(spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(name).font(.callout.weight(.medium)).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(name).font(.callout.weight(.medium)).lineLimit(1)
+                            discountBadge(for: id)
+                        }
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -316,6 +334,23 @@ struct TrackerView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func discountBadge(for id: String) -> some View {
+        let openRouter = discountSnapshot(.openRouter, id: id)
+        let nous = discountSnapshot(.nous, id: id)?.models[id]?.discountedTypes ?? []
+        return DiscountBadge(
+            tracker: tracker, modelID: id, openRouterDate: openRouter?.fetchedAt,
+            nousDiscounted: modelType == .all ? !nous.isEmpty : nous.contains(modelType)
+        )
+    }
+
+    private func discountSnapshot(_ gateway: Gateway, id: String) -> CatalogSnapshot? {
+        guard filter.gateways.contains(gateway), tracker.failures[gateway] == nil,
+              let snapshot = tracker.saved.snapshots[gateway],
+              Date.now.timeIntervalSince(snapshot.fetchedAt) <= Catalog.maximumGap,
+              snapshot.models[id]?.hasListedPrice(for: modelType) == true else { return nil }
+        return snapshot
     }
 
     private func detail(_ id: String, now: Date) -> some View {
@@ -405,7 +440,7 @@ struct TrackerView: View {
 
     private func priceCard(id: String, gateway: Gateway, now: Date, type: ModelType?) -> some View {
         let snapshot = tracker.saved.snapshots[gateway]
-        let current = snapshot?.models[id]
+        let current = snapshot?.models[id].flatMap { $0.hasListedPrice(for: modelType) ? $0 : nil }
         let last = tracker.saved.history[gateway]?[id]?.last
         let stale = current?.rates == nil || tracker.failures[gateway] != nil ||
             snapshot.map { now.timeIntervalSince($0.fetchedAt) > Catalog.maximumGap } == true
@@ -420,7 +455,7 @@ struct TrackerView: View {
                     Text("Last observed").font(.caption2).foregroundStyle(.secondary)
                 }
             } else if current == nil {
-                Text("No catalog listing").font(.caption).foregroundStyle(.secondary)
+                Text("No published price").font(.caption).foregroundStyle(.secondary)
             }
             if current != nil {
                 Link(destination: gateway.listing(for: id)) {
@@ -548,7 +583,7 @@ struct TrackerView: View {
         guard modelType == .all else { return nil }
         let listings = quotes(for: id)
         return [ModelType.text, .embeddings].first { type in
-            listings.contains { $0.matches(type) && $0.rates != nil }
+            listings.contains { $0.hasListedPrice(for: type) && $0.rates != nil }
         }
     }
 
@@ -556,11 +591,11 @@ struct TrackerView: View {
         let type = tokenPriceType(for: id)
         let prices = Gateway.allCases.compactMap { gateway -> String? in
             guard let snapshot = tracker.saved.snapshots[gateway],
-                  let quote = snapshot.models[id], quote.matches(modelType) else { return nil }
+                  let quote = snapshot.models[id], quote.hasListedPrice(for: modelType) else { return nil }
             let stale = tracker.failures[gateway] != nil ||
                 now.timeIntervalSince(snapshot.fetchedAt) > Catalog.maximumGap
             let suffix = stale ? " (stale)" : ""
-            if let type, let rates = quote.rates {
+            if let type, quote.hasListedPrice(for: type), let rates = quote.rates {
                 return "\(gateway.rawValue) \(dollars(rates.quote(type.tokenMix(tracker.saved.mix)), places: 10))\(suffix)"
             }
             return gateway.rawValue + suffix
@@ -576,6 +611,31 @@ struct TrackerView: View {
 
     private func dollars(_ amount: Decimal, places: Int) -> String {
         "$" + amount.formatted(.number.locale(Locale(identifier: "en_US")).precision(.fractionLength(2...places)))
+    }
+}
+
+private struct DiscountBadge: View {
+    let tracker: Tracker
+    let modelID: String
+    let openRouterDate: Date?
+    let nousDiscounted: Bool
+    @State private var openRouterDiscounted = false
+
+    var body: some View {
+        Group {
+            if nousDiscounted || (openRouterDate != nil && openRouterDiscounted) {
+                Text("Discounted").font(.caption2.weight(.semibold)).foregroundStyle(.teal)
+                    .lineLimit(1).fixedSize()
+            }
+        }
+        .task(id: openRouterDate) {
+            guard openRouterDate != nil else {
+                openRouterDiscounted = false
+                return
+            }
+            let discounted = await tracker.openRouterDiscount(modelID)
+            if !Task.isCancelled { openRouterDiscounted = discounted }
+        }
     }
 }
 

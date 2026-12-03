@@ -6,7 +6,7 @@ import Testing
     let payload = """
     {"data":[
       {"id":"priced","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
-        "pricing":{"prompt":"0.000000125","completion":0.0000005}},
+        "pricing":{"prompt":"0.000000125","completion":0.0000005,"original":{"prompt":"0.00000025"}}},
       {"id":"free","architecture":{"input_modalities":["text"],"output_modalities":["text"]},
         "pricing":{"prompt":"0","completion":"0"}},
       {"id":"auto","architecture":{"input_modalities":["text"],"output_modalities":["text"]},
@@ -18,18 +18,25 @@ import Testing
       {"id":"image","architecture":{"input_modalities":["text"],"output_modalities":["image"]},
         "pricing":{"prompt":"0","completion":"0","image_output":"0.01"}},
       {"id":"speech","architecture":{"input_modalities":["text"],"output_modalities":["speech"]},
-        "pricing":{"prompt":"0","completion":"0.0025"}}
+        "pricing":{"prompt":"0","completion":"0.0025"}},
+      {"id":"placeholder","architecture":{"input_modalities":["text"],"output_modalities":["video"]},
+        "pricing":{"prompt":"0","completion":"0"}},
+      {"id":"video","architecture":{"input_modalities":["text"],"output_modalities":["text","video"]},
+        "pricing":{"prompt":"0","completion":"0"}}
     ]}
     """
-    let quotes = try Catalog.decode(Data(payload.utf8))
-    #expect(Set(quotes.keys) == ["priced", "free", "embedding", "image", "speech"])
+    let quotes = try Catalog.decode(Data(payload.utf8), pricedVideos: ["video"])
+    #expect(Set(quotes.keys) == ["priced", "free", "embedding", "image", "speech", "video"])
     #expect(quotes["priced"]?.rates == TokenRates(input: Decimal(string: "0.125")!, output: Decimal(string: "0.5")!))
     #expect(quotes["free"]?.rates?.isFree == true)
-    #expect(quotes["image"]?.matches(.image) == true)
+    #expect(quotes["image"]?.hasListedPrice(for: .image) == true)
     #expect(quotes["image"]?.isFree(for: .image) == false)
     #expect(quotes["image"]?.rates == nil)
     #expect(quotes["speech"]?.rates == nil)
-    #expect(quotes["priced"]?.matches(.image) == false)
+    #expect(quotes["video"]?.hasListedPrice(for: .video) == true)
+    #expect(quotes["video"]?.hasListedPrice(for: .text) == false)
+    #expect(quotes["priced"]?.discountedTypes == [.text])
+    #expect(quotes["priced"]?.hasListedPrice(for: .image) == false)
     let now = Date.now
     let catalog = [Gateway.openRouter: CatalogSnapshot(fetchedAt: now, models: quotes)]
     let embeddings = Catalog.ranked(catalog, gateways: [.openRouter], mix: TokenMix(), hideFree: true,
@@ -41,8 +48,8 @@ import Testing
 @Test func readsSavedQuotesFromBeforeModelTypes() throws {
     let payload = #"{"modelID":"example/model","name":"Example","rates":{"input":2,"output":3}}"#
     let quote = try JSONDecoder().decode(ModelQuote.self, from: Data(payload.utf8))
-    #expect(quote.matches(.text))
-    #expect(!quote.matches(.image))
+    #expect(quote.hasListedPrice(for: .text))
+    #expect(!quote.hasListedPrice(for: .image))
     #expect(quote.rates?.input == 2)
 }
 
@@ -103,8 +110,11 @@ import Testing
         let quotes = try #require(snapshots[gateway]?.models)
         print("\(gateway.rawValue): \(quotes.count) listings across \(Set(quotes.values.flatMap { $0.outputTypes ?? [] }).count) model types")
         #expect(quotes.count >= 5)
-        #expect(quotes.values.contains { $0.matches(.image) })
-        #expect(quotes.values.contains { $0.matches(.embeddings) })
+        #expect(quotes.values.contains { $0.hasListedPrice(for: .image) })
+        #expect(quotes.values.contains { $0.hasListedPrice(for: .embeddings) })
+        if gateway == .openRouter {
+            #expect(quotes.values.filter { $0.hasListedPrice(for: .video) }.count >= 10)
+        }
     }
     #expect(Catalog.ranked(snapshots, gateways: Gateway.allCases, mix: TokenMix(), hideFree: true, now: .now).count == 5)
 }

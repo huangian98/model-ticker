@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('ticker', {
     hide: () => ipcRenderer.invoke('hide'),
     resetTab: () => ipcRenderer.invoke('reset-tab'),
     copy: id => ipcRenderer.invoke('copy', id),
+    openRouterDiscount: id => ipcRenderer.invoke('openrouter-discount', id),
     favourite: id => ipcRenderer.invoke('favourite', id),
     settings: (key, value) => ipcRenderer.invoke('settings', key, value),
     listing: (gateway, id) => ipcRenderer.invoke('listing', gateway, id),

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { defaultMix, decodeCatalog, estimate, isFree, rankModels } from '../ui/pricing.mjs';
+import { defaultMix, decodeCatalog, decodePricedVideos, estimate, hasEndpointDiscount, hasListedPrice, isFree, rankModels } from '../ui/pricing.mjs';
 import { fetchSnapshot, loadStore, newStore, recordSnapshot, saveStore } from '../store.mjs';
 
 function quote(id, input, output, type = 'text') {
@@ -17,16 +17,30 @@ function snapshot(fetchedAt, quotes) {
 test('keeps specialized models without assuming zero text rates mean free media', () => {
     const models = decodeCatalog({ data: [
         { id: 'x/text', architecture: { input_modalities: ['text'], output_modalities: ['text'] },
-            pricing: { prompt: '0.000002', completion: '0.000001' } },
+            pricing: { prompt: '0.000002', completion: '0.000001', original: { prompt: '0.000004' } } },
         { id: 'x/image', architecture: { input_modalities: ['text'], output_modalities: ['image'] },
             pricing: { prompt: '0', completion: '0', image_output: '0.01' } },
         { id: 'x/embedding', architecture: { input_modalities: ['text'], output_modalities: ['embeddings'] },
-            pricing: { prompt: '0.000001' } }
-    ] });
+            pricing: { prompt: '0.000001' } },
+        { id: 'x/placeholder', architecture: { input_modalities: ['text'], output_modalities: ['video'] },
+            pricing: { prompt: '0', completion: '0' } },
+        { id: 'x/video', architecture: { input_modalities: ['text'], output_modalities: ['text', 'video'] },
+            pricing: { prompt: '0', completion: '0' } }
+    ] }, decodePricedVideos({ data: [{ id: 'x/video', pricing_skus: { duration_seconds: '0.04' } }] }));
     assert.equal(estimate(models['x/text'].rates, defaultMix, 'text'), 2.5);
     assert.equal(models['x/image'].rates, null);
     assert.equal(isFree(models['x/image'], 'image'), false);
     assert.equal(estimate(models['x/embedding'].rates, defaultMix, 'embeddings'), 1);
+    assert.equal(models['x/placeholder'], undefined);
+    assert.equal(hasListedPrice(models['x/video'], 'video'), true);
+    assert.equal(hasListedPrice(models['x/video'], 'text'), false);
+    assert.deepEqual(models['x/text'].discountedTypes, ['text']);
+});
+
+test('marks provider promotions only when the endpoint reports a valid discount', () => {
+    const payload = (...discounts) => ({ data: { endpoints: discounts.map(discount => ({ pricing: { discount } })) } });
+    assert.ok(hasEndpointDiscount(payload(0, 0.25)));
+    assert.ok(!hasEndpointDiscount(payload(0, -0.1, 2, null)));
 });
 
 test('ranks five or ten distinct paid models and excludes stale gateways', () => {
@@ -99,6 +113,7 @@ test('checks both live feeds', { skip: process.env.MODEL_TICKER_LIVE_TEST !== '1
         assert.ok(models.length > 5);
         assert.ok(models.some(model => model.outputTypes.includes('image')));
         assert.ok(models.some(model => model.outputTypes.includes('embeddings')));
+        if (gateway === 'openRouter') assert.ok(models.filter(model => hasListedPrice(model, 'video')).length >= 10);
         console.log(gateway + ': ' + models.length + ' live models');
     }
 });

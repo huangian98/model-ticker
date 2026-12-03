@@ -19,7 +19,7 @@ The downloads are portable builds. On Windows and Linux, keep the executable bes
 ## Use
 
 - **Cheapest** shows five distinct models ranked by estimated cost. Select **Show top 10** to expand it. Defaults for text are 1,000,000 input tokens and 500,000 output tokens. Embeddings use the input count.
-- Filter by gateway or by the model's advertised output, including image, audio, speech, transcription and video. Other than text and embeddings, model details link to published gateway prices, since billing units vary.
+- Filter by gateway or by the model's advertised output, including image, audio, speech, transcription and video. Each category starts with five priced models and can expand to ten. Text and embeddings are sorted by estimated cost. Other categories are sorted by model ID and link to gateway pricing. Search returns all priced matches. A **Discounted** label marks models with a published promotion on a matching gateway.
 - Star a model to keep it in **Favourites**. Click the copy button to copy its exact `company/model` ID. Open a model to see gateway prices and its observed history over 24 hours, 7 days or 30 days.
 - Click the floating edge tab to open the sidebar. Drag the tab up or down, or onto another screen edge. Click away or press Escape to collapse it. Use **Reset tab** if the tab needs to be brought back.
 - Linux with native Wayland uses the main window instead of the floating tab. If XWayland is available, run `./model-ticker --ozone-platform=x11` to use the edge tab. Keep the app running for price collection.

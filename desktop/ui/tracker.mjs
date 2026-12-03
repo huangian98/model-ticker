@@ -1,4 +1,4 @@
-import { estimate, gateways, hasRanking, isFree, matchesType, maximumGap, rankModels, types } from './pricing.mjs';
+import { estimate, gateways, hasListedPrice, hasRanking, isFree, maximumGap, rankModels, types } from './pricing.mjs';
 
 const ticker = window.ticker;
 const content = document.querySelector('#content');
@@ -18,10 +18,25 @@ const ranges = { '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000
 
 let state;
 let gatewayFilter = 'all';
-let expanded = false;
+const expandedTypes = new Set();
 let selection;
 let range = '7d';
 let redrawChart;
+
+const promotionObserver = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        promotionObserver.unobserve(target);
+        const badge = target.querySelector('.discount-badge');
+        if (!badge) continue;
+        ticker.openRouterDiscount(target.dataset.modelId).then(discounted => {
+            if (discounted && badge.isConnected) {
+                badge.hidden = false;
+                badge.title = badge.title ? 'Discounted on OpenRouter or Nous' : 'Discounted on OpenRouter';
+            }
+        }).catch(() => {});
+    }
+}, { root: content });
 
 function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -104,6 +119,7 @@ function render(restoreScroll = true) {
     for (const filter of document.querySelectorAll('#gateways button')) {
         filter.setAttribute('aria-pressed', String(filter.dataset.gateway === gatewayFilter));
     }
+    promotionObserver.disconnect();
     content.replaceChildren();
     if (selection) renderDetail();
     else renderCatalog();
@@ -122,25 +138,16 @@ function renderCatalog() {
     const type = state.selectedType;
     const term = queryInput.value.trim().toLowerCase();
     const gatewayIds = gatewayFilter === 'all' ? Object.keys(gateways) : [gatewayFilter];
+    const limit = expandedTypes.has(type) ? 10 : 5;
 
     if (hasRanking(type) && !term) {
         const ranked = rankModels(state.snapshots, {
             gatewayIds, type, mix: state.mix, hideFree: state.hideFree, failures: state.failures, limit: 10
         });
         const section = addSection('Cheapest');
-        const header = section.firstElementChild;
-        if (ranked.length > 5) {
-            const toggle = button(expanded ? 'Show top 5' : 'Show top 10', 'secondary', () => {
-                expanded = !expanded;
-                render();
-            });
-            toggle.dataset.focusKey = 'expand-ranking';
-            toggle.setAttribute('aria-expanded', String(expanded));
-            header.append(toggle);
-        }
-        header.append(element('small', 'Est. cost / ' + (type === 'embeddings' ? 'input' : 'request')));
+        addModelListControls(section, type, ranked.length, 'Est. cost / ' + (type === 'embeddings' ? 'input' : 'request'));
         if (!ranked.length) section.append(element('p', state.refreshing ? 'Fetching prices…' : 'No current prices for this filter.', 'muted'));
-        for (const { gateway, model, cost } of ranked.slice(0, expanded ? 10 : 5)) {
+        for (const { gateway, model, cost } of ranked.slice(0, limit)) {
             section.append(modelRow(model, gateways[gateway].label + ' · ' + ratesLabel(model.rates, type), dollars.format(cost)));
         }
     } else {
@@ -148,29 +155,46 @@ function renderCatalog() {
         const models = new Map();
         for (const gateway of gatewayIds) {
             for (const model of Object.values(state.snapshots[gateway]?.models ?? {})) {
-                if (!matchesType(model, type) || (state.hideFree && isFree(model, type))) continue;
+                if (!hasListedPrice(model, type) || (state.hideFree && isFree(model, type))) continue;
                 if (!model.name.toLowerCase().includes(term) && !model.id.toLowerCase().includes(term)) continue;
                 if (!models.has(model.id)) models.set(model.id, model);
             }
         }
-        for (const model of [...models.values()].sort((a, b) => a.id.localeCompare(b.id))) {
+        const ordered = [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
+        if (!term) addModelListControls(section, type, ordered.length, 'By model ID');
+        for (const model of term ? ordered : ordered.slice(0, limit)) {
             section.append(modelRow(model, comparison(model.id)));
         }
-        if (!models.size) section.append(element('p', 'No matching models.', 'muted'));
+        if (!models.size) section.append(element('p', 'No matching models with published pricing.', 'muted'));
     }
 
     if (!term) {
         const section = addSection('Favourites');
         const pinned = Object.entries(state.favourites)
-            .filter(([id]) => type === 'all' || modelListings(id).some(([, model]) => matchesType(model, type))
-                || (type === 'text' && !modelListings(id).length))
+            .filter(([id]) => modelListings(id).some(([, model]) => hasListedPrice(model, type)))
             .sort((a, b) => a[1].localeCompare(b[1]));
         for (const [id, name] of pinned) {
             section.append(modelRow({ id, name }, comparison(id)));
         }
         if (!pinned.length) section.append(element('p', Object.keys(state.favourites).length
-            ? 'No favourites of this model type.' : 'Star a model to keep its prices here.', 'muted'));
+            ? 'No favourites with published pricing for this type.' : 'Star a model to keep its prices here.', 'muted'));
     }
+}
+
+function addModelListControls(section, type, count, detail) {
+    const header = section.firstElementChild;
+    const expanded = expandedTypes.has(type);
+    if (count > 5) {
+        const toggle = button(expanded ? 'Show top 5' : 'Show top 10', 'secondary', () => {
+            if (expanded) expandedTypes.delete(type);
+            else expandedTypes.add(type);
+            render();
+        });
+        toggle.dataset.focusKey = 'expand-model-list';
+        toggle.setAttribute('aria-expanded', String(expanded));
+        header.append(toggle);
+    }
+    header.append(element('small', detail));
 }
 
 function addSection(title) {
@@ -195,7 +219,21 @@ function modelRow(model, subtitle, price) {
         content.focus();
     });
     const name = element('span');
-    name.append(element('span', model.name, 'model-name'), element('span', subtitle, 'model-caption'));
+    const title = element('span', undefined, 'model-title');
+    const badge = element('span', 'Discounted', 'discount-badge');
+    const type = state.selectedType;
+    const nous = modelListings(model.id).find(([gateway]) => gateway === 'nous')?.[1];
+    const discounts = nous?.discountedTypes ?? [];
+    badge.hidden = gatewayFilter === 'openRouter' || !hasListedPrice(nous, type) ||
+        isStale('nous') || !(type === 'all' ? discounts.length : discounts.includes(type));
+    if (!badge.hidden) badge.title = 'Discounted on Nous';
+    title.append(element('span', model.name, 'model-name'), badge);
+    name.append(title, element('span', subtitle, 'model-caption'));
+    const openRouter = state.snapshots.openRouter?.models[model.id];
+    if (gatewayFilter !== 'nous' && !isStale('openRouter') && hasListedPrice(openRouter, type)) {
+        row.dataset.modelId = model.id;
+        promotionObserver.observe(row);
+    }
     open.append(name);
     if (price) open.append(element('span', price, 'model-price'));
     const favourite = Object.hasOwn(state.favourites, model.id);
@@ -219,15 +257,16 @@ function priceType(id) {
     if (hasRanking(state.selectedType)) return state.selectedType;
     if (state.selectedType === 'all') {
         return ['text', 'embeddings'].find(type => modelListings(id)
-            .some(([, model]) => model.rates && matchesType(model, type)));
+            .some(([, model]) => model.rates && hasListedPrice(model, type)));
     }
 }
 
 function comparison(id) {
     const type = priceType(id);
-    const listings = modelListings(id).filter(([, model]) => matchesType(model, state.selectedType));
+    const listings = modelListings(id).filter(([, model]) => hasListedPrice(model, state.selectedType));
     return listings.map(([gateway, model]) => {
-        const value = type && model.rates ? ' ' + dollars.format(estimate(model.rates, state.mix, type)) : '';
+        const value = type && model.rates && hasListedPrice(model, type)
+            ? ' ' + dollars.format(estimate(model.rates, state.mix, type)) : '';
         return gateways[gateway].label + value + (isStale(gateway) ? ' (stale)' : '');
     }).join(' · ') || 'No current listing';
 }
@@ -254,8 +293,8 @@ function renderDetail() {
     for (const [gateway, provider] of Object.entries(gateways)) {
         const card = element('div', undefined, 'price-card');
         card.append(element('strong', provider.label));
-        const listing = listings.find(([key]) => key === gateway)?.[1];
-        const rates = listing?.rates ?? state.history[gateway]?.[id]?.at(-1)?.rates;
+        const listing = listings.find(([key, model]) => key === gateway && hasListedPrice(model, state.selectedType))?.[1];
+        const rates = type && hasListedPrice(listing, type) ? listing.rates : state.history[gateway]?.[id]?.at(-1)?.rates;
         if (type && rates) {
             card.append(element('span', dollars.format(estimate(rates, state.mix, type)), 'card-cost'),
                 element('small', ratesLabel(rates, type) + ' / 1M tokens'));
@@ -263,7 +302,7 @@ function renderDetail() {
         }
         if (listing) card.append(button('Published pricing ↗', '', () => ticker.listing(gateway, id),
             'Published prices on ' + provider.label));
-        else card.append(element('small', 'No catalog listing'));
+        else card.append(element('small', 'No published price'));
         cards.append(card);
     }
     content.append(cards);

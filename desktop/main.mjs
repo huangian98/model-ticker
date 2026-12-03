@@ -1,8 +1,8 @@
 import { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, screen, shell } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchSnapshot, loadStore, recordSnapshot, saveStore } from './store.mjs';
-import { defaultMix, gateways, maximumGap, refreshInterval, types, validModelId } from './ui/pricing.mjs';
+import { fetchOpenRouterDiscount, fetchSnapshot, loadStore, recordSnapshot, saveStore } from './store.mjs';
+import { gateways, refreshInterval, types, validModelId } from './ui/pricing.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const iconPath = path.join(directory, 'ui', 'icon.png');
@@ -24,6 +24,7 @@ let storageIssue;
 let dragOrigin;
 let tabDisplayId;
 const failures = {};
+const openRouterDiscounts = new Map();
 
 if (!app.requestSingleInstanceLock()) {
     app.quit();
@@ -217,6 +218,14 @@ function registerActions() {
     trackerAction('reset-tab', resetTab);
     trackerAction('copy', id => {
         if (hasModel(id)) clipboard.writeText(id);
+    });
+    trackerAction('openrouter-discount', id => {
+        if (!validModelId(id) || !store.snapshots.openRouter?.models[id]) return false;
+        const cached = openRouterDiscounts.get(id);
+        if (cached && Date.now() - cached.date < refreshInterval) return cached.result;
+        const result = fetchOpenRouterDiscount(id).catch(() => false);
+        openRouterDiscounts.set(id, { date: Date.now(), result });
+        return result;
     });
     trackerAction('favourite', id => {
         if (!hasModel(id)) return;
