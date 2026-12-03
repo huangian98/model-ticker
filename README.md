@@ -1,6 +1,8 @@
 # Model Ticker
 
-Model Ticker is a desktop price tracker for models on OpenRouter and Nous.
+Model Ticker tracks AI model prices on OpenRouter and Nous. Use it on Windows, Linux, or macOS to compare the cheapest models, filter by model type, pin favourites, and follow price changes over time.
+
+Model Ticker 是一款跨平台 AI 模型价格追踪工具，支持 Windows、Linux 和 macOS。你可以比较 OpenRouter 和 Nous 上价格最低的模型，按类型筛选、收藏常用模型，并查看历史价格走势。
 
 ## Install
 
