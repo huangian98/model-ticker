@@ -1,0 +1,16 @@
+{
+  "name": "model-ticker",
+  "productName": "Model Ticker",
+  "version": "1.1.5",
+  "description": "Desktop price tracker for OpenRouter and Nous models",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "45.6.0"
+  }
+}

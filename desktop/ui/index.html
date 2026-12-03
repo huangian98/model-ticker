@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+    <title>Model Ticker</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="tracker.mjs"></script>
+</head>
+<body>
+    <header class="app-header">
+        <img class="icon" src="icon.png" alt="">
+        <div><h1>Model Ticker</h1><small>Model prices · USD</small></div>
+        <button id="refresh" class="icon-button" aria-label="Refresh prices" title="Refresh prices">↻</button>
+        <button id="reset-tab" class="secondary" title="Move the edge tab back into view">Reset tab</button>
+        <button id="hide" class="icon-button" aria-label="Hide tracker" title="Hide tracker">×</button>
+    </header>
+    <section id="controls" aria-label="Catalog filters">
+        <div id="gateways" class="segment" aria-label="Gateway">
+            <button data-gateway="all" aria-pressed="true">Both</button>
+            <button data-gateway="openRouter" aria-pressed="false">OpenRouter</button>
+            <button data-gateway="nous" aria-pressed="false">Nous</button>
+        </div>
+        <div class="filter-row">
+            <label class="sr-only" for="model-type">Model type</label>
+            <select id="model-type"></select>
+            <input id="query" type="search" placeholder="Find a model to favourite" aria-label="Find a model to favourite">
+        </div>
+        <div class="filter-row">
+            <button id="change-mix" class="secondary">Tokens per request</button>
+            <label class="hide-free"><input id="hide-free" type="checkbox"> Hide free models</label>
+        </div>
+    </section>
+    <main id="content" tabindex="-1"></main>
+    <footer id="status" aria-label="Catalog refresh status"></footer>
+    <div id="announcement" class="sr-only" aria-live="polite"></div>
+    <dialog id="mix-dialog" aria-labelledby="mix-heading">
+        <form id="mix-form" method="dialog">
+            <h2 id="mix-heading">Tokens per request</h2>
+            <label>Input tokens <input id="mix-input" type="number" min="0" max="10000000" step="1" required></label>
+            <label id="output-label">Output tokens <input id="mix-output" type="number" min="0" max="10000000" step="1" required></label>
+            <p id="mix-error" role="alert"></p>
+            <div class="dialog-actions">
+                <button id="cancel-mix" type="button" class="secondary">Cancel</button>
+                <button class="accent" type="submit">Apply</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>
